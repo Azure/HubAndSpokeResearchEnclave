@@ -101,7 +101,7 @@ module avdModule 'avd.bicep' = {
     subnetId: computeSubnetId
     vmNamePrefix: useSessionHostConfiguration ? take(sessionHostNamePrefix, 9) : null
     sessionHostCount: sessionHostCount
-    sessionHostResourceGroupName: sessionHostResourceGroup.name // Creates an implicit dependency
+    sessionHostResourceGroupName: sessionHostResourceGroup.?name ?? sessionHostResourceGroupName // Creates an implicit dependency when a separate RG is deployed
     imageReference: imageReference
 
     useResourceTypeAbbreviations: useResourceTypeAbbreviations
