@@ -56,7 +56,7 @@ import { credentialKeyVaultSecretUrisType } from '../types/credentialKeyVaultSec
 import { activeDirectoryDomainInfo } from '../types/activeDirectoryDomainInfo.bicep'
 import { imageReferenceType } from '../types/imageReferenceType.bicep'
 
-resource resourceGroup 'Microsoft.Resources/resourceGroups@2023-07-01' = {
+resource resourceGroup 'Microsoft.Resources/resourceGroups@2025-04-01' = {
   name: resourceGroupName
   location: location
   tags: tags
@@ -116,7 +116,6 @@ var useADDomainInformation = (logonType == 'ad')
 // and the sessionHostCount is greater than 0.
 module sessionHostModule 'sessionHosts.bicep' = if (!useSessionHostConfiguration && imageReference != null && sessionHostCount > 0) {
   scope: az.resourceGroup(sessionHostResourceGroupName)
-  #disable-next-line BCP334
   name: take(replace(deploymentNameStructure, '{rtype}', 'avd-sh'), 64)
   params: {
     namingStructure: namingStructure

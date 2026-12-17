@@ -227,6 +227,29 @@ param backupSchedulePolicyTimeZone string = 'UTC'
 @description('In case of Hourly backup schedules, this retention time must be set to the time of one of the hourly backups.')
 param retentionBackupTime string = '2023-12-31T08:00:00.000Z'
 
+@description('''
+Microsoft Defender for Cloud subscription plans to enable. See [https://learn.microsoft.com/azure/defender-for-cloud/pricing](https://learn.microsoft.com/azure/defender-for-cloud/pricing) for more information.
+Legacy values for Arm: `PerApiCall` and KeyVaults: `PerTransaction` are no longer valid for new subscriptions or new enablements.
+These are set as defaults to allow compatibility with older deployments. The default values will be removed in a future release.
+Use the following values in new deployments:
+
+```bicep
+param mdfcSubPlans = {
+  StorageAccounts: 'DefenderForStorageV2'
+  SqlServers: null
+  VirtualMachines: 'P2'
+  Arm: 'PerSubscription'
+  KeyVaults: 'PerKeyVault'
+}
+```''')
+param mdfcSubPlans mdfcSubPlansType = {
+  StorageAccounts: 'DefenderForStorageV2'
+  SqlServers: null
+  VirtualMachines: 'P2'
+  Arm: 'PerApiCall'
+  KeyVaults: 'PerTransaction'
+}
+
 @description('The Azure resource ID of the management VM in the hub. Required if using AD join for Azure Files (`filesIdentityType = \'None\'`). This value is output by the hub deployment.')
 param hubManagementVmId string = ''
 @description('The Entra ID object ID of the user-assigned managed identity of the management VM. This will be given the necessary role assignment to perform a domain join on the storage account(s). Required if using AD join for Azure Files (`filesIdentityType = \'None\'`). This value is output by the hub deployment.')
@@ -250,6 +273,7 @@ param enableAvmTelemetry bool = true
 
 import * as backupPolicyTypes from '../shared-modules/types/backupPolicyTypes.bicep'
 
+import { mdfcSubPlansType } from '../shared-modules/types/mdfcSubPlans.bicep'
 import { credentialKeyVaultSecretUrisType } from '../shared-modules/types/credentialKeyVaultSecretUrisType.bicep'
 
 import { imageReferenceType } from '../shared-modules/types/imageReferenceType.bicep'
@@ -287,7 +311,7 @@ var namingStructure = replace(
 // Naming structure for components that don't consider subWorkloadName
 var namingStructureNoSub = replace(namingStructure, '-{subWorkloadName}', '')
 // The naming structure of Resource Groups
-var rgNamingStructure = replace(replace(namingStructure, '{rtype}', 'rg-{rgname}'), '-{subWorkloadName}', '')
+var rgNamingStructure = replace(replace(namingStructure, '{rtype}', 'rg-{rgName}'), '-{subWorkloadName}', '')
 
 //var hubAirlockSubscriptionId = split(hubAirlockStorageAccountId, '/')[2]
 
@@ -316,33 +340,33 @@ module rolesModule '../module-library/roles.bicep' = {
 }
 
 // Create the resource groups
-resource securityRg 'Microsoft.Resources/resourceGroups@2023-07-01' = {
-  name: replace(rgNamingStructure, '{rgname}', 'security')
+resource securityRg 'Microsoft.Resources/resourceGroups@2025-04-01' = {
+  name: replace(rgNamingStructure, '{rgName}', 'security')
   location: location
   tags: actualTags
 }
 
-resource storageRg 'Microsoft.Resources/resourceGroups@2023-07-01' = {
-  name: replace(rgNamingStructure, '{rgname}', 'storage')
+resource storageRg 'Microsoft.Resources/resourceGroups@2025-04-01' = {
+  name: replace(rgNamingStructure, '{rgName}', 'storage')
   location: location
   tags: actualTags
 }
 
-resource networkRg 'Microsoft.Resources/resourceGroups@2023-07-01' = {
-  name: replace(rgNamingStructure, '{rgname}', 'network')
+resource networkRg 'Microsoft.Resources/resourceGroups@2025-04-01' = {
+  name: replace(rgNamingStructure, '{rgName}', 'network')
   location: location
   tags: actualTags
 }
 
-resource backupRg 'Microsoft.Resources/resourceGroups@2023-07-01' = {
-  name: replace(rgNamingStructure, '{rgname}', 'backup')
+resource backupRg 'Microsoft.Resources/resourceGroups@2025-04-01' = {
+  name: replace(rgNamingStructure, '{rgName}', 'backup')
   location: location
   tags: actualTags
 }
 
 // Create a resource group for additional compute resources (like shared VMs)
-resource computeRg 'Microsoft.Resources/resourceGroups@2023-07-01' = {
-  name: replace(rgNamingStructure, '{rgname}', 'compute')
+resource computeRg 'Microsoft.Resources/resourceGroups@2025-04-01' = {
+  name: replace(rgNamingStructure, '{rgName}', 'compute')
   location: location
   tags: actualTags
 }
@@ -411,6 +435,9 @@ module privateLinkDnsZoneLinkModule '../shared-modules/dns/privateDnsZoneVNetLin
 module defenderPlansModule './spoke-modules/security/defenderPlans.bicep' = {
   #disable-next-line BCP334
   name: take(replace(deploymentNameStructure, '{rtype}', 'defenderplans'), 64)
+  params: {
+    subPlans: mdfcSubPlans
+  }
 }
 
 module keyVaultNameModule '../module-library/createValidAzResourceName.bicep' = {
@@ -667,7 +694,7 @@ module vdiModule '../shared-modules/virtualDesktop/main.bicep' = if (useSessionH
     sessionHostLocalAdminUsername: sessionHostLocalAdminUsername
     sessionHostLocalAdminPassword: sessionHostLocalAdminPassword
     useCMK: useCMK
-    diskEncryptionSetId: diskEncryptionSetModule.?outputs.id ?? ''
+    diskEncryptionSetId: useCMK ? diskEncryptionSetModule.?outputs.id! : ''
     sessionHostCount: sessionHostCount
 
     backupPolicyName: recoveryServicesVaultModule.outputs.vmBackupPolicyName
@@ -845,7 +872,7 @@ var hubDnsZoneSubscriptionId = split(hubPrivateDnsZonesResourceGroupId, '/')[2]
 var hubDnsZoneResourceGroupName = split(hubPrivateDnsZonesResourceGroupId, '/')[4]
 var hubDnsZoneResourceGroup = resourceGroup(hubDnsZoneSubscriptionId, hubDnsZoneResourceGroupName)
 
-resource avdConnectionPrivateDnsZone 'Microsoft.Network/privateDnsZones@2020-06-01' existing = {
+resource avdConnectionPrivateDnsZone 'Microsoft.Network/privateDnsZones@2024-06-01' existing = {
   name: 'privatelink.wvd.microsoft.com'
   scope: hubDnsZoneResourceGroup
 }
@@ -855,7 +882,7 @@ output recoveryServicesVaultId string = recoveryServicesVaultModule.outputs.id
 @description('The name of the backup policy used for Azure VM backups in the spoke.')
 output vmBackupPolicyName string = recoveryServicesVaultModule.outputs.vmBackupPolicyName
 @description('The Azure resource ID of the disk encryption set used for customer-managed key encryption of managed disks in the spoke.')
-output diskEncryptionSetId string? = diskEncryptionSetModule.?outputs.id
+output diskEncryptionSetId string = useCMK ? diskEncryptionSetModule.?outputs.id! : ''
 @description('The Azure resource ID of the ComputeSubnet.')
 output computeSubnetId string = networkModule.outputs.createdSubnets.computeSubnet.id
 @description('The resource group name of the compute resource group.')

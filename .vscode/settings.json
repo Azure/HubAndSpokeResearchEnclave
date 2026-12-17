@@ -22,10 +22,13 @@
     "enterpriseregistration",
     "Entra",
     "Fqdns",
+    "iaasvmcontainer",
+    "iaasvmcontainerv",
     "kvname",
     "LDAPS",
     "loganalytics",
     "managementvm",
+    "mdfc",
     "mgmt",
     "mgmtvm",
     "microsoftazure",
@@ -37,6 +40,8 @@
     "mstsc",
     "multimon",
     "nics",
+    "Peerings",
+    "pricings",
     "privatelink",
     "rdweb",
     "reactblade",
@@ -62,6 +67,9 @@
     "vdpoolc",
     "vdws",
     "videoplaybackmode",
+    "userprofiles",
+    "usgovcloudapi",
+    "vaultconfig",
     "wvdportalstorageblob"
   ]
 }

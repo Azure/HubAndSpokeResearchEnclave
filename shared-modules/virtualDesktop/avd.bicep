@@ -371,7 +371,7 @@ resource privateEndpoint 'Microsoft.Network/privateEndpoints@2023-04-01' = if (u
   }
 }
 
-resource privateEndpointDnsGroup 'Microsoft.Network/privateEndpoints/privateDnsZoneGroups@2023-04-01' = if (usePrivateLinkForHostPool) {
+resource privateEndpointDnsGroup 'Microsoft.Network/privateEndpoints/privateDnsZoneGroups@2025-09-01' = if (usePrivateLinkForHostPool) {
   name: 'default'
   parent: privateEndpoint
   properties: {
