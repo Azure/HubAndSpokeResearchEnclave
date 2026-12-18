@@ -659,9 +659,9 @@ var vmNamePrefix = empty(customSessionHostNamePrefix)
   ? '${vmNamePrefixLead}${vmNamePrefixWorkloadName}${sequence}'
   : customSessionHostNamePrefix
 
-var avdInfraResourceGroupName = replace(rgNamingStructure, '{rgname}', 'avd')
+var avdInfraResourceGroupName = replace(rgNamingStructure, '{rgName}', 'avd')
 var avdSessionHostResourceGroupName = useSeparateResourceGroupForSessionHosts
-  ? sessionHostResourceGroupName ?? replace(rgNamingStructure, '{rgname}', 'avd-sh')
+  ? sessionHostResourceGroupName ?? replace(rgNamingStructure, '{rgName}', 'avd-sh')
   : avdInfraResourceGroupName
 
 module vdiModule '../shared-modules/virtualDesktop/main.bicep' = if (useSessionHostAsResearchVm) {
