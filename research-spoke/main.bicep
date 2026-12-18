@@ -57,11 +57,15 @@ param desktopAppGroupFriendlyName string = 'N/A'
 param workspaceFriendlyName string = 'N/A'
 // @description('The list of remote application groups and applications in each group to create. See sample parameters file for the syntax.')
 // param remoteAppApplicationGroupInfo array
-
-// TODO: Add support for custom images
-// @description('The Azure resource ID of the standalone image to use for new session hosts. If blank, will use the Windows 11 23H2 O365 Gen 2 Marketplace image.')
-// param sessionHostVmImageResourceId string = ''
-
+@description('The image reference for the session hosts. Defaults to the Windows 11 Enterprise multi-session 25H2 Microsoft 365 Gen 2 Marketplace image. Note: when using Session Host Configuration, the version must be set to a specific version string; `latest` is not supported for Session Host Configuration. When providing a custom image, use the `id` property only with the resource ID of your custom image definition.')
+param sessionHostImageReference imageReferenceType = {
+  publisher: 'microsoftwindowsdesktop'
+  offer: 'office-365'
+  sku: 'win11-25h2-avd-m365'
+  // Version must be explicit for Session Host Configuration
+  // 'latest' is not supported
+  version: avdUseSessionHostConfiguration ? '26200.9168.260811' : 'latest'
+}
 @description('Experimental. If true, will create policy exemptions for resources and policy definitions that are not compliant due to issues with common Azure built-in compliance policy initiatives.')
 param createPolicyExemptions bool = false
 @description('Required if policy exemptions must be created.')
@@ -108,6 +112,18 @@ param researcherEntraIdObjectId string
 param honestBrokerEntraIdObjectId string
 @description('Entra ID object ID of the admin user or group to assign permissions to administer the AVD session hosts, storage, etc.')
 param adminEntraIdObjectId string
+@description('If true, will configure the deployment of AVD to use Session Host Configuration. This is a prerequisite for enabling dynamic power management.')
+param avdUseSessionHostConfiguration bool = false
+@description('The Key Vault Secret URIs of a username and password secret used for Active Directory Domain Join. REQUIRED when using Session Host Configuration for AVD with Active Directory logon type.')
+param domainJoinCredentialKeyVaultSecretUris credentialKeyVaultSecretUrisType?
+@description('The Key Vault Secret URIs of a username and password secret used for the local administrator account on the session hosts. REQUIRED when using Session Host Configuration for AVD.')
+param localCredentialKeyVaultSecretUris credentialKeyVaultSecretUrisType?
+@description('If true, will use a resource group for session host deploy that is different from the resource group for the AVD infrastructure resources. Recommended when using Session Host Configuration.')
+param useSeparateResourceGroupForSessionHosts bool = false
+@description('The name of the resource group to use for the AVD session hosts.')
+param sessionHostResourceGroupName string?
+@description('Which Azure resource type abbreviation to use for Azure Virtual Desktop resources. Use `old` for backwards compatibility and `new` for following the published abbreviations.')
+param useResourceTypeAbbreviations 'old' | 'new' = 'old'
 
 // Airlock parameters
 @description('If true, airlock reviews will take place centralized in the hub. If true, the hub* parameters must be specified also.')
@@ -248,13 +264,19 @@ param debugRemoteIp string = ''
 @description('The object ID of the user or group to assign permissions. Only used when `debugMode = true`.')
 param debugPrincipalId string = az.deployer().objectId
 
+@description('If true, will enable sending telemetry for Azure Verified Modules.')
+param enableAvmTelemetry bool = true
+
 //----------------------------- END PARAMETERS -----------------------------
 
 //----------------------------- START TYPES --------------------------------
 
 import * as backupPolicyTypes from '../shared-modules/types/backupPolicyTypes.bicep'
+
 import { mdfcSubPlansType } from '../shared-modules/types/mdfcSubPlans.bicep'
-import { roleAssignmentType } from '../shared-modules/types/roleAssignment.bicep'
+import { credentialKeyVaultSecretUrisType } from '../shared-modules/types/credentialKeyVaultSecretUrisType.bicep'
+
+import { imageReferenceType } from '../shared-modules/types/imageReferenceType.bicep'
 
 //----------------------------- END TYPES ----------------------------------
 
@@ -468,6 +490,10 @@ module encryptionKeysModule '../shared-modules/security/encryptionKeys.bicep' = 
     keyExpirySeed: encryptionKeyExpirySeed
     debugMode: debugMode
   }
+  // HACK: 2026-09-21: Move dependsOn from diskEncryptionSetModule to here to see 
+  // if the keys are created AFTER the role assignment, we can avoid transient RBAC errors 
+  // in the diskEncryptionSetModule
+  dependsOn: [uamiKvRbacModule]
 }
 
 var kvEncryptionKeys = useCMK ? reduce(encryptionKeysModule.?outputs.keys!, {}, (cur, next) => union(cur, next)) : null
@@ -503,7 +529,7 @@ module diskEncryptionSetModule '../shared-modules/security/diskEncryptionSet.bic
   params: {
     keyVaultId: keyVaultModule.outputs.id
     // TODO: Validate WithVersion is needed
-    keyUrl: kvEncryptionKeys.?diskEncryptionSet.keyUriWithVersion
+    keyUrl: kvEncryptionKeys.?diskEncryptionSet.?keyUriWithVersion
     uamiId: uamiModule.outputs.id
     location: location
     name: replace(namingStructureNoSub, '{rtype}', 'des')
@@ -512,7 +538,7 @@ module diskEncryptionSetModule '../shared-modules/security/diskEncryptionSet.bic
     kvRoleDefinitionId: rolesModule.outputs.roles.KeyVaultCryptoServiceEncryptionUser
   }
 
-  dependsOn: [uamiKvRbacModule]
+  //dependsOn: [uamiKvRbacModule]
 }
 
 var hubManagementVmSubscriptionId = !empty(hubManagementVmId) ? split(hubManagementVmId, '/')[2] : ''
@@ -627,17 +653,23 @@ module privateStFileShareRbacModule '../module-library/roleAssignments/roleAssig
 // Construct the session hosts' VM name prefix using the pattern "SH-{workloadName}-{sequence}",
 // taking into account that the max length of the vmNamePrefix is 11 characters
 var vmNamePrefixLead = 'sh-'
-var vmNamePrefixWorkloadName = take(workloadName, 11 - length(string(sequence)) - length('sh-'))
+var maxVmNamePrefixLength = avdUseSessionHostConfiguration ? 9 : 11
+var vmNamePrefixWorkloadName = take(workloadName, maxVmNamePrefixLength - length(string(sequence)) - length('sh-'))
 var vmNamePrefix = empty(customSessionHostNamePrefix)
   ? '${vmNamePrefixLead}${vmNamePrefixWorkloadName}${sequence}'
   : customSessionHostNamePrefix
+
+var avdInfraResourceGroupName = replace(rgNamingStructure, '{rgName}', 'avd')
+var avdSessionHostResourceGroupName = useSeparateResourceGroupForSessionHosts
+  ? sessionHostResourceGroupName ?? replace(rgNamingStructure, '{rgName}', 'avd-sh')
+  : avdInfraResourceGroupName
 
 module vdiModule '../shared-modules/virtualDesktop/main.bicep' = if (useSessionHostAsResearchVm) {
   // This warning is incorrect
   #disable-next-line BCP334
   name: take(replace(deploymentNameStructure, '{rtype}', 'vdi'), 64)
   params: {
-    resourceGroupName: replace(rgNamingStructure, '{rgName}', 'avd')
+    resourceGroupName: avdInfraResourceGroupName
     tags: actualTags
     location: location
 
@@ -668,14 +700,26 @@ module vdiModule '../shared-modules/virtualDesktop/main.bicep' = if (useSessionH
     backupPolicyName: recoveryServicesVaultModule.outputs.vmBackupPolicyName
     recoveryServicesVaultId: recoveryServicesVaultModule.outputs.id
 
-    // TODO: Use activeDirectoryDomainInfo type
-    domainJoinPassword: domainJoinPassword
-    domainJoinUsername: domainJoinUsername
+    adDomainJoinInfo: {
+      adDomainFqdn: adDomainFqdn
+      adOuPath: adOuPath
+      domainJoinUsername: domainJoinUsername
+      domainJoinPassword: domainJoinPassword
+    }
     sessionHostNamePrefix: vmNamePrefix
     sessionHostSize: sessionHostSize
 
-    adDomainFqdn: adDomainFqdn
-    adOuPath: adOuPath
+    sessionHostResourceGroupName: avdSessionHostResourceGroupName
+
+    useSessionHostConfiguration: avdUseSessionHostConfiguration
+    domainJoinCredentialKeyVaultSecretUris: domainJoinCredentialKeyVaultSecretUris
+    localCredentialKeyVaultSecretUris: localCredentialKeyVaultSecretUris
+
+    imageReference: sessionHostImageReference
+
+    useResourceTypeAbbreviations: useResourceTypeAbbreviations
+
+    enableAvmTelemetry: enableAvmTelemetry
   }
 }
 
